@@ -1,0 +1,11 @@
+{
+  "name": "training-journal",
+  "owner": { "name": "tars3017" },
+  "plugins": [
+    {
+      "name": "training-journal",
+      "source": "./",
+      "description": "Run journal for long ML training: question, expected result, decision rule, method — plus liveness checks on runs in flight."
+    }
+  ]
+}

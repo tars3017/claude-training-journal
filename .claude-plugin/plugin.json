@@ -1,0 +1,7 @@
+{
+  "name": "training-journal",
+  "description": "Keep a durable record of why each long ML training run was launched — question, expected result, decision rule, method — and check on runs in flight.",
+  "version": "0.1.0",
+  "author": { "name": "tars3017" },
+  "keywords": ["ml", "training", "experiment-tracking", "research", "monitoring"]
+}
