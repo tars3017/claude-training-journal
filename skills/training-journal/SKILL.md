@@ -24,7 +24,8 @@ journal.py launch <id> --command "..." --log <path> --ckpt <dir>
 journal.py note <id> "step 50k: eval_far 0.02, flat since 30k"
 journal.py status [--stale 30] [--tail 3]   # are open runs still moving?
 journal.py brief                            # reload intent after time away
-journal.py close <id> --outcome refuted --verdict "..."
+journal.py close <id> --outcome refuted --verdict "..." [--prune]
+journal.py prune [--keep N] [--hard] [--dry-run]   # delete closed cards
 journal.py list | show <id> | set <id> k=v | index
 ```
 `<id>` may be omitted (defaults to the newest open run) or given as a unique
@@ -84,6 +85,27 @@ detecting a dead job, and pulling scalars out of TensorBoard/W&B/CSV.
    (confounds, one seed, changed two things at once).
 4. Any surprise worth carrying forward — a wrong assumption, a broken metric —
    also belongs in project memory, not only in the card.
+
+## Cleaning up
+
+The journal exists for runs **in flight**. The user keeps their own logs and
+checkpoints; a closed card should not accumulate into clutter next to them.
+
+`journal.py prune` deletes closed cards and keeps one `question -> verdict` row
+per run in `ARCHIVE.md`. Open runs are never touched.
+
+```
+journal.py prune --keep 3        # delete all but the 3 most recent closed cards
+journal.py close <id> ... --prune # close and delete in one step
+journal.py prune --hard          # delete outright, keeping no row at all
+```
+
+Prune when asked, or when closed cards pile up — offer it, do not do it silently.
+Default to the archiving form. The one line is what stops a question that was
+already answered from being re-run three weeks later; the log files cannot
+supply it, because a log holds the numbers and never the prediction they were
+supposed to beat. Use `--hard` only when the user explicitly wants no trace, and
+`--dry-run` first if there is any doubt about what gets removed.
 
 ## Picking work back up
 

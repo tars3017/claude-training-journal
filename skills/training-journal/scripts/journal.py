@@ -126,6 +126,14 @@ def find(jdir, run_id):
     die(f"{run_id!r} is ambiguous: " + ", ".join(r[1]["id"] for r in partial))
 
 
+def by_time(run):
+    """Chronological key. Filenames sort alphabetically, which scrambles
+    runs created on the same day — order by the timestamps instead."""
+    _, meta, _ = run
+    return (meta.get("closed") or meta.get("launched") or meta.get("created")
+            or meta.get("id", ""))
+
+
 def matches(jdir, run_id):
     return any(run_id in m["id"] for _, m, _ in load_all(jdir))
 
@@ -139,7 +147,9 @@ def die(msg):
 # --------------------------------------------------------------------------
 
 def now():
-    return dt.datetime.now().strftime("%Y-%m-%dT%H:%M")
+    # seconds, not minutes: two runs closed in the same minute must still
+    # order correctly for `prune --keep N` and `brief --recent N`
+    return dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
 
 
 def slugify(title):
@@ -297,9 +307,19 @@ def cmd_close(args, jdir):
                       lambda m: m.group(1) + "\n" + args.verdict.strip() + "\n\n",
                       body, count=1, flags=re.M | re.S)
     path.write_text(dump(meta, body))
-    write_index(jdir)
     print(f"{meta['id']}: {meta['status']}"
           + (f" / {meta['outcome']}" if meta["outcome"] else ""))
+    if args.prune:
+        apath = jdir / "ARCHIVE.md"
+        if not apath.exists():
+            apath.write_text(ARCHIVE_HEADER)
+        with apath.open("a") as fh:
+            fh.write(f"| `{meta['id']}` | {meta.get('outcome') or meta['status']} "
+                     f"| {first_line(section(body, 'Question'), 200)} "
+                     f"| {first_line(section(body, 'Verdict'), 200) or '—'} |\n")
+        path.unlink()
+        print(f"  card pruned -> one row in {apath}")
+    write_index(jdir)
 
 
 def cmd_set(args, jdir):
@@ -344,6 +364,56 @@ def cmd_show(args, jdir):
     print(path.read_text())
 
 
+ARCHIVE_HEADER = ("# Archived runs\n\n"
+                  "_Append-only. Cards were pruned; these one-liners are all that remains._\n\n"
+                  "| run | outcome | question | verdict |\n|---|---|---|---|\n")
+
+
+def archive_rows(jdir):
+    path = jdir / "ARCHIVE.md"
+    if not path.exists():
+        return []
+    return [l for l in path.read_text().splitlines()
+            if l.startswith("| ") and not l.startswith("| run ") and "---" not in l]
+
+
+def cmd_prune(args, jdir):
+    """Delete closed run cards. The point of the journal is the open runs;
+    closed ones survive as a one-line question -> verdict row (unless --hard)."""
+    closed = sorted((r for r in load_all(jdir)
+                     if r[1].get("status") not in OPEN_STATUSES), key=by_time)
+    victims = closed[:-args.keep] if args.keep else closed
+    if not victims:
+        print(f"nothing to prune ({len(closed)} closed, keeping {args.keep}).")
+        return
+
+    rows = []
+    for path, meta, body in victims:
+        rows.append(f"| `{meta['id']}` | {meta.get('outcome') or meta.get('status','')} "
+                    f"| {first_line(section(body, 'Question'), 200)} "
+                    f"| {first_line(section(body, 'Verdict'), 200) or '—'} |")
+
+    if args.dry_run:
+        print(f"would delete {len(victims)} card(s)"
+              + ("" if args.hard else f", keeping {len(rows)} row(s) in ARCHIVE.md") + ":")
+        for (path, _, _), row in zip(victims, rows):
+            print(f"  {path.name}\n    {row}" if not args.hard else f"  {path.name}")
+        return
+
+    if not args.hard:
+        apath = jdir / "ARCHIVE.md"
+        if not apath.exists():
+            apath.write_text(ARCHIVE_HEADER)
+        with apath.open("a") as fh:
+            fh.write("\n".join(rows) + "\n")
+
+    for path, _, _ in victims:
+        path.unlink()
+    write_index(jdir)
+    print(f"pruned {len(victims)} card(s)"
+          + (" — gone for good." if args.hard else f" -> {jdir / 'ARCHIVE.md'}"))
+
+
 def cmd_status(args, jdir):
     """Live check on open runs: is it still moving, and does it still match the plan?"""
     runs = [r for r in load_all(jdir) if r[1].get("status") in OPEN_STATUSES]
@@ -382,7 +452,8 @@ def cmd_brief(args, jdir):
     """Compact reload of intent after a long session. Read this before touching a run."""
     runs = load_all(jdir)
     open_runs = [r for r in runs if r[1].get("status") in OPEN_STATUSES]
-    closed = [r for r in runs if r[1].get("status") not in OPEN_STATUSES][-args.recent:]
+    closed = sorted((r for r in runs if r[1].get("status") not in OPEN_STATUSES),
+                    key=by_time)[-args.recent:]
 
     print("=" * 72)
     print("OPEN RUNS — what we are waiting on and why")
@@ -413,6 +484,13 @@ def cmd_brief(args, jdir):
         if follow:
             print(f"  -> {follow}")
 
+    pruned = archive_rows(jdir)[-args.recent:]
+    if pruned:
+        print(f"\nPRUNED (card deleted, one line kept) — do not re-run these:")
+        for row in pruned:
+            cells = [c.strip() for c in row.strip("|").split("|")]
+            print("  " + "  ".join(cells))
+
 
 def write_index(jdir):
     runs = load_all(jdir)
@@ -426,7 +504,8 @@ def write_index(jdir):
                 lines.append(f"- [`{m['id']}`]({m['id']}.md) — {m.get('title','')}  \n"
                              f"  expects: {first_line(section(b, 'Hypothesis'), 160) or '—'}")
             lines.append("")
-    closed = [r for r in runs if r[1].get("status") not in OPEN_STATUSES]
+    closed = sorted((r for r in runs if r[1].get("status") not in OPEN_STATUSES),
+                    key=by_time)
     if closed:
         lines += ["## Closed", "", "| run | outcome | question | verdict |",
                   "|---|---|---|---|"]
@@ -435,6 +514,12 @@ def write_index(jdir):
                 f"| [`{m['id']}`]({m['id']}.md) | {m.get('outcome') or m.get('status','')} "
                 f"| {first_line(section(b, 'Question'), 90)} "
                 f"| {first_line(section(b, 'Verdict'), 90) or '—'} |")
+    pruned = archive_rows(jdir)
+    if pruned:
+        lines += ["", f"## Pruned ({len(pruned)})", "",
+                  "_Cards deleted; see ARCHIVE.md._", "",
+                  "| run | outcome | question | verdict |", "|---|---|---|---|"]
+        lines += list(reversed(pruned))
     (jdir / "INDEX.md").write_text("\n".join(lines) + "\n")
 
 
@@ -473,7 +558,17 @@ def main():
     p.add_argument("--verdict")
     p.add_argument("--outcome", help=", ".join(OUTCOMES))
     p.add_argument("--status", default="done", choices=STATUSES)
+    p.add_argument("--prune", action="store_true",
+                   help="delete the card immediately, keeping one ARCHIVE.md row")
     p.set_defaults(fn=cmd_close)
+
+    p = sub.add_parser("prune", help="delete closed cards (open runs are never touched)")
+    p.add_argument("--keep", type=int, default=0,
+                   help="keep the N most recent closed cards intact")
+    p.add_argument("--hard", action="store_true",
+                   help="do not keep the question/verdict row either — delete outright")
+    p.add_argument("--dry-run", action="store_true", help="list what would be deleted")
+    p.set_defaults(fn=cmd_prune)
 
     p = sub.add_parser("set", help="set frontmatter fields, e.g. artifacts.log=path")
     p.add_argument("id", nargs="?")

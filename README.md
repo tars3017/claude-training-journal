@@ -56,6 +56,19 @@ journal.py close  --outcome refuted --verdict "far-goal 0.4, the gap is not real
 `launch` refuses to mark a run as running while its plan sections are still
 blank. That refusal is the point of the skill.
 
+Cards are for runs **in flight** — your logs and checkpoints are the real
+artifacts, and closed cards should not pile up next to them:
+
+```bash
+journal.py prune --keep 3     # delete older closed cards, keep one line each
+journal.py prune --hard       # delete outright, keeping nothing
+```
+
+Pruning collapses a card to a single `question -> verdict` row in `ARCHIVE.md`
+and deletes the file. Open runs are never touched. That surviving line is the
+part a log file cannot reproduce: a log holds the numbers, never the prediction
+they were supposed to beat.
+
 Journal lives in `<project>/journal/`, overridable with `--dir` or
 `$TRAINING_JOURNAL_DIR`. `INDEX.md` is regenerated on every write.
 
